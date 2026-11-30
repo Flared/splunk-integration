@@ -1,11 +1,11 @@
 #!/bin/bash
 
 ################################################################################
-# Prepares a release: bumps the version in app.conf and opens the GitHub
-# "new release" page with the tag prefilled.
+# Publishes a GitHub release for the tip of origin/main.
 #
-# The tag must match app.conf, because publishing the release triggers
-# .github/workflows/publish.yml, which packages main and ships it to Splunkbase.
+# The release tag is the app version: publishing the release triggers
+# .github/workflows/publish.yml, which packages the tag with that version stamped
+# into app.conf, verifies it and ships it to Splunkbase. Nothing is committed.
 #
 # Override the computed version with:  VERSION=2.0.0 ./scripts/release.sh
 ################################################################################
@@ -14,49 +14,29 @@ set -e   # Stop script on errors
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 REPO_DIR="$( cd "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd )"
-APP_CONF="$REPO_DIR/packages/flare_splunk_app/src/main/resources/splunk/default/app.conf"
-RELEASE_URL="https://github.com/Flared/splunk-integration/releases/new"
+ACTIONS_URL="https://github.com/Flared/splunk-integration/actions/workflows/publish.yml"
 
 cd "$REPO_DIR"
 
-# ─── PRECONDITIONS ───────────────────────────────────────────────────────────
-BRANCH=$(git rev-parse --abbrev-ref HEAD)
-if [ "$BRANCH" != "main" ]; then
-    echo "On branch '$BRANCH', but releases target main. Switch to main first."
+if ! command -v gh >/dev/null 2>&1; then
+    echo "The GitHub CLI (gh) is required: https://cli.github.com"
     exit 1
 fi
 
-if [ -n "$(git status --porcelain)" ]; then
-    echo "Working tree is dirty. The release ships origin/main, not your local state."
-    echo "Commit or stash your changes first:"
-    git status --short
-    exit 1
-fi
-# ─────────────────────────────────────────────────────────────────────────────
-
-# ─── DETERMINE VERSION ───────────────────────────────────────────────────────
-CONF_VERSION=$(sed -n 's/^version = //p' "$APP_CONF" | head -1)
-CONF_BUILD=$(sed -n 's/^build = //p' "$APP_CONF" | head -1)
+# The release ships origin/main, whatever the local branch or working tree holds.
+git fetch --quiet --tags origin main
+TARGET_SHA=$(git rev-parse origin/main)
 LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -1)
 
-# Prefer the latest tag as the previous version; fall back to app.conf when the
-# repo has no tags yet.
-if [ -n "$LATEST_TAG" ]; then
-    PREVIOUS_VERSION="${LATEST_TAG#v}"
-else
-    PREVIOUS_VERSION="$CONF_VERSION"
-fi
-
-if [ -z "$PREVIOUS_VERSION" ] || [ -z "$CONF_BUILD" ]; then
-    echo "Could not read the current version or build number from $APP_CONF"
-    exit 1
-fi
-
+# ─── DETERMINE VERSION ───────────────────────────────────────────────────────
 if [ -n "${VERSION:-}" ]; then
     NEXT_VERSION="$VERSION"
-else
-    IFS=. read -r MAJOR MINOR PATCH <<< "$PREVIOUS_VERSION"
+elif [ -n "$LATEST_TAG" ]; then
+    IFS=. read -r MAJOR MINOR PATCH <<< "${LATEST_TAG#v}"
     NEXT_VERSION="$MAJOR.$MINOR.$((PATCH + 1))"
+else
+    echo "No release tags yet. Pass the first version explicitly: make release VERSION=1.0.0"
+    exit 1
 fi
 
 if ! [[ "$NEXT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -64,58 +44,39 @@ if ! [[ "$NEXT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     exit 1
 fi
 
-NEXT_BUILD=$((CONF_BUILD + 1))
 TAG="v$NEXT_VERSION"
 
 if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-    echo "Tag $TAG already exists locally."
+    echo "Tag $TAG already exists."
     exit 1
 fi
 
-if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
-    echo "Tag $TAG already exists on origin."
+if [ -n "$LATEST_TAG" ] && [ "$(git rev-parse "$LATEST_TAG^{commit}")" = "$TARGET_SHA" ]; then
+    echo "Nothing to release: origin/main is already released as $LATEST_TAG."
     exit 1
 fi
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ─── CONFIRM ─────────────────────────────────────────────────────────────────
-URL="$RELEASE_URL?tag=$TAG&target=main&title=$TAG"
-
-echo "Previous version : $PREVIOUS_VERSION  (${LATEST_TAG:-no tags yet, from app.conf})"
-echo "app.conf version : $CONF_VERSION (build $CONF_BUILD)"
-echo "Next version     : $NEXT_VERSION (build $NEXT_BUILD)"
+echo "Previous release : ${LATEST_TAG:-none}"
+echo "Next release     : $TAG"
+echo "Target           : origin/main @ $(git rev-parse --short "$TARGET_SHA")"
+echo ""
+echo "Commits going out:"
+git --no-pager log --oneline ${LATEST_TAG:+"$LATEST_TAG.."}"$TARGET_SHA"
 echo ""
 # `|| REPLY=""` so EOF (non-interactive shell) aborts cleanly instead of tripping set -e.
-read -r -p "Bump app.conf to $NEXT_VERSION and open the release page? [y/N] " REPLY || REPLY=""
+read -r -p "Publish $TAG? This uploads the app to Splunkbase. [y/N] " REPLY || REPLY=""
 if [ "$REPLY" != "y" ] && [ "$REPLY" != "Y" ]; then
     echo "Aborted. Nothing changed."
     exit 0
 fi
 # ─────────────────────────────────────────────────────────────────────────────
 
-# ─── BUMP app.conf ───────────────────────────────────────────────────────────
-# Both the [id] and [launcher] stanzas carry the version; Splunk's build counter
-# is incremented alongside it. Writing through a temp file avoids `sed -i`, whose
-# syntax differs between BSD and GNU.
-TMP_CONF=$(mktemp)
-sed -e "s/^version = .*/version = $NEXT_VERSION/" \
-    -e "s/^build = .*/build = $NEXT_BUILD/" \
-    "$APP_CONF" > "$TMP_CONF"
-mv "$TMP_CONF" "$APP_CONF"
-
-echo ""
-echo "Updated $APP_CONF:"
-git --no-pager diff --unified=0 -- "$APP_CONF" | grep -E '^[-+](version|build) '
-# ─────────────────────────────────────────────────────────────────────────────
+# Pinned to the commit shown above, in case main moves in the meantime.
+gh release create "$TAG" --target "$TARGET_SHA" --title "$TAG" --generate-notes
 
 echo "----------------------------------------------------------------"
-echo "Commit and push the bump before publishing the release —"
-echo "CI packages main, so the tag must point at the bumped commit."
+echo "Released $TAG. The publish workflow is now shipping it to Splunkbase:"
+echo "$ACTIONS_URL"
 echo "----------------------------------------------------------------"
-echo "$URL"
-
-if command -v open >/dev/null 2>&1; then
-    open "$URL"
-elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$URL"
-fi

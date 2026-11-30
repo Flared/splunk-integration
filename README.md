@@ -80,7 +80,7 @@ and locally. `package.sh` is the single packaging tool; `make` orchestrates it.
 | `make lint`     | ESLint + Stylelint + mypy + Prettier check.                                                  |
 | `make format`   | Auto-format (Prettier + Ruff).                                                               |
 | `make test`     | Run the workspace test suites.                                                               |
-| `make release`  | Bump the version in `app.conf` and open the prefilled GitHub release page.                   |
+| `make release`  | Publish a GitHub release for `origin/main`, which ships it to Splunkbase.                    |
 | `make clean`    | Remove build artifacts (`dist/`, `stage/`, `venv-tools/`, vendored `lib/`, `node_modules/`). |
 
 Prerequisites for `make`: Node.js `>= 22`, `pnpm` `9.x`, Python `3.9`, and Docker
@@ -93,13 +93,24 @@ $ make release              # patch bump, e.g. 1.0.0 → 1.0.1
 $ make release VERSION=2.0.0
 ```
 
-This bumps the version and build number in
-`packages/flare_splunk_app/src/main/resources/splunk/default/app.conf`, leaves the edit
-uncommitted for review, and opens the GitHub release page with `vX.Y.Z` prefilled as both
-the tag and the title. Commit and push the bump before publishing the release — publishing
-it triggers `.github/workflows/publish.yml`, which packages `main` and uploads to
-Splunkbase, so the tag has to point at the bumped commit. The command refuses to run on a
-branch other than `main`, on a dirty working tree, or when the tag already exists.
+This shows the commits going out, asks for confirmation, then publishes a GitHub release
+(`vX.Y.Z`, with generated notes) for the tip of `origin/main`. It needs the `gh` CLI and
+doesn't depend on your local branch or working tree.
+
+Publishing the release triggers `.github/workflows/publish.yml`, which packages the tag,
+runs the same checks as the build pipeline, attaches the `.tgz` to the GitHub release and
+uploads it to Splunkbase.
+
+The release tag is the app version. `app.conf` in the repo carries a `0.0.0` placeholder;
+`package.sh` stamps the tag's version, and the commit count as the build number, into the
+packaged copy. There is no version bump to commit.
+
+If the workflow can't run, publish by hand from a checkout of the tag:
+
+```bash
+$ make package VERSION=1.2.3
+$ SPLUNKBASE_CREDS=user:password make publish
+```
 
 ### Local Splunk via Docker
 
