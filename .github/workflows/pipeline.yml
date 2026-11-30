@@ -12,10 +12,15 @@ jobs:
             - name: Checkout codebase
               uses: actions/checkout@v4
 
+            # uv's standalone builds still ship Python 3.9 for current runner images;
+            # actions/setup-python does not on Ubuntu 26.04.
+            - name: Install uv
+              uses: astral-sh/setup-uv@v7
+
             - name: Set up Python
-              uses: actions/setup-python@v5
-              with:
-                  python-version: '3.9'
+              run: |
+                  uv python install 3.9
+                  echo "PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
 
             - name: Install pnpm
               uses: pnpm/action-setup@v4
@@ -39,10 +44,14 @@ jobs:
         runs-on: ubuntu-latest
         needs: build
         steps:
+            # Same path as in build: venv-tools in the artifact links to this interpreter.
+            - name: Install uv
+              uses: astral-sh/setup-uv@v7
+
             - name: Set up Python
-              uses: actions/setup-python@v5
-              with:
-                  python-version: '3.9'
+              run: |
+                  uv python install 3.9
+                  echo "PYTHON=$(uv python find 3.9)" >> "$GITHUB_ENV"
 
             - name: Download Build Artifact
               uses: actions/download-artifact@v4
