@@ -57,7 +57,7 @@ def fetch_events_by_paginating(
 
     filters: dict = {}
     if start_date:
-        filters["matched_at"] = {"gte": start_date}
+        filters["matched_at"] = {"gt": start_date}
     if severities:
         filters["severity"] = severities
     if source_types:

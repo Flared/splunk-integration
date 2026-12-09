@@ -5,6 +5,10 @@
 - Adds a tenant-specific Flare link. It is the original URL with `?tenant_id=<id>` added.
 - Raw event / raw log still shows the original Flare URL from Flare.
 - Dashboard and Search views show the reconstructed URL in the **Flare URL (Tenant)** column, and in the **flare_url** field when you expand an event in Search.
+- Next poll starts after the last event time (`gt`) so the last event is not fetched again.
+- Search filters follow the selected Time Range and list all matching values.
+- Large events are no longer truncated, so tenant fields stay in the raw event.
+- Python compatibility set to `3.9,3.13`.
 
 ## 1.3.5
 

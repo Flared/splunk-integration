@@ -15,9 +15,14 @@
             <choice value="*">All</choice>
             <default>*</default>
             <search>
-                <query>`flare_index` sourcetype=flare_json | dedup metadata_severity | table metadata_severity | sort metadata_severity</query>
-                <earliest>-30d@d</earliest>
-                <latest>now</latest>
+                <query>`flare_index` sourcetype=flare_json
+| spath path=metadata.severity output=severity_spath
+| eval metadata_severity=coalesce(metadata_severity, severity_spath)
+| where isnotnull(metadata_severity) AND metadata_severity!=""
+| stats count by metadata_severity
+| sort metadata_severity</query>
+                <earliest>$time_range.earliest$</earliest>
+                <latest>$time_range.latest$</latest>
             </search>
             <fieldForLabel>metadata_severity</fieldForLabel>
             <fieldForValue>metadata_severity</fieldForValue>
@@ -27,9 +32,14 @@
             <choice value="*">All</choice>
             <default>*</default>
             <search>
-                <query>`flare_index` sourcetype=flare_json | dedup event_type | table event_type | sort event_type</query>
-                <earliest>-30d@d</earliest>
-                <latest>now</latest>
+                <query>`flare_index` sourcetype=flare_json
+| spath path=metadata.type output=event_type_spath
+| eval event_type=coalesce(event_type, event_type_spath)
+| where isnotnull(event_type) AND event_type!=""
+| stats count by event_type
+| sort event_type</query>
+                <earliest>$time_range.earliest$</earliest>
+                <latest>$time_range.latest$</latest>
             </search>
             <fieldForLabel>event_type</fieldForLabel>
             <fieldForValue>event_type</fieldForValue>
@@ -39,9 +49,13 @@
             <choice value="*">All</choice>
             <default>*</default>
             <search>
-                <query>`flare_index` sourcetype=flare_json | eval Tenant = coalesce(tenant_name, tenant_id) | dedup Tenant | table Tenant | sort Tenant</query>
-                <earliest>-30d@d</earliest>
-                <latest>now</latest>
+                <query>`flare_index` sourcetype=flare_json
+| eval Tenant = coalesce(tenant_name, tenant_id)
+| where isnotnull(Tenant) AND Tenant!=""
+| stats count by Tenant
+| sort Tenant</query>
+                <earliest>$time_range.earliest$</earliest>
+                <latest>$time_range.latest$</latest>
             </search>
             <fieldForLabel>Tenant</fieldForLabel>
             <fieldForValue>Tenant</fieldForValue>
@@ -92,15 +106,21 @@
             <title>Flare Events</title>
             <table>
                 <search>
-                    <query>`flare_index` sourcetype=flare_json metadata_severity="$severity_filter$" event_type="$event_type_filter$"
+                    <query>`flare_index` sourcetype=flare_json
+| spath path=metadata.uid output=uid_spath
+| spath path=metadata.type output=event_type_spath
+| spath path=metadata.severity output=severity_spath
+| eval event_uid=coalesce(metadata_uid, uid_spath)
+| eval event_type=coalesce(event_type, event_type_spath)
+| eval metadata_severity=coalesce(metadata_severity, severity_spath)
 | eval Tenant = coalesce(tenant_name, tenant_id)
-| search Tenant="$tenant_filter$"
-| dedup metadata_uid
-| eval Time = strftime(_time, "%Y-%m-%d %H:%M:%S")
 | eval Tenant = mvindex(Tenant, 0)
+| where ("$severity_filter$"="*" OR metadata_severity="$severity_filter$") AND ("$event_type_filter$"="*" OR event_type="$event_type_filter$") AND ("$tenant_filter$"="*" OR Tenant="$tenant_filter$")
+| sort 0 -_time
+| dedup event_uid
+| eval Time = strftime(_time, "%Y-%m-%d %H:%M:%S")
 | table Time, event_type, metadata_severity, Tenant, flare_url
-| rename Time as "Time", event_type as "Category", metadata_severity as "Severity", Tenant as "Tenant", flare_url as "Flare URL (Tenant)"
-| sort -Time</query>
+| rename Time as "Time", event_type as "Category", metadata_severity as "Severity", Tenant as "Tenant", flare_url as "Flare URL (Tenant)"</query>
                     <earliest>$time_range.earliest$</earliest>
                     <latest>$time_range.latest$</latest>
                 </search>
@@ -128,9 +148,14 @@
             <title>Event Timeline</title>
             <chart>
                 <search>
-                    <query>`flare_index` sourcetype=flare_json metadata_severity="$severity_filter$" event_type="$event_type_filter$"
+                    <query>`flare_index` sourcetype=flare_json
+| spath path=metadata.type output=event_type_spath
+| spath path=metadata.severity output=severity_spath
+| eval event_type=coalesce(event_type, event_type_spath)
+| eval metadata_severity=coalesce(metadata_severity, severity_spath)
 | eval Tenant = coalesce(tenant_name, tenant_id)
-| search Tenant="$tenant_filter$"
+| eval Tenant = mvindex(Tenant, 0)
+| where ("$severity_filter$"="*" OR metadata_severity="$severity_filter$") AND ("$event_type_filter$"="*" OR event_type="$event_type_filter$") AND ("$tenant_filter$"="*" OR Tenant="$tenant_filter$")
 | timechart span=1d count by event_type</query>
                     <earliest>$time_range.earliest$</earliest>
                     <latest>$time_range.latest$</latest>

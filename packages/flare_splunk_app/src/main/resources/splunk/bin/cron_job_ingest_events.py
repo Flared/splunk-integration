@@ -4,8 +4,6 @@ import json
 import os
 import sys
 
-from datetime import datetime
-from datetime import timezone
 from typing import Optional
 
 
@@ -108,6 +106,8 @@ def main() -> None:
         from_token: Optional[str] = tenant_checkpoint.get("last_next_token")
         last_valid_cursor = from_token
         tenant_events = 0
+        # Watermark: last successfully ingested event matched_at (asc order).
+        last_matched_at: Optional[str] = None
 
         if from_token:
             start_date = backfill_start
@@ -140,11 +140,9 @@ def main() -> None:
                     event = enrich_event_with_full_details(event, client)
 
                 metadata_obj = event.get("metadata", {})
-                event_timestamp = metadata_obj.get("matched_at") or metadata_obj.get(
-                    "estimated_created_at"
-                )
+                matched_at = metadata_obj.get("matched_at")
 
-                final_event = {"timestamp": event_timestamp}
+                final_event = {"timestamp": matched_at}
                 final_event.update(event)
                 final_event["tenant_id"] = tenant_id
                 final_event["tenant_name"] = tenant_name
@@ -156,6 +154,8 @@ def main() -> None:
                     tenant_name,
                 )
 
+                if matched_at:
+                    last_matched_at = matched_at
                 tenant_events += 1
 
             if not next_token or not items:
@@ -180,21 +180,15 @@ def main() -> None:
             )
         total_events += tenant_events
 
+        # last_run_utc advances only when events were ingested; otherwise keep
+        if tenant_events > 0 and last_matched_at:
+            checkpoint_last_run = last_matched_at
+        else:
+            checkpoint_last_run = tenant_checkpoint.get("last_run_utc")
+
         checkpoint[tenant_key] = {
             "last_next_token": last_valid_cursor,
-            # re-checks from the same point and doesn't miss delayed events.
-            "last_run_utc": (
-                datetime.now(timezone.utc)
-                .replace(microsecond=0)
-                .strftime("%Y-%m-%dT%H:%M:%SZ")
-                if tenant_events > 0
-                else tenant_checkpoint.get(
-                    "last_run_utc",
-                    datetime.now(timezone.utc)
-                    .replace(microsecond=0)
-                    .strftime("%Y-%m-%dT%H:%M:%SZ"),
-                )
-            ),
+            "last_run_utc": checkpoint_last_run,
             "events_ingested": tenant_events,
         }
         save_checkpoint(checkpoint)
