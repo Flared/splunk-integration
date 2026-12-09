@@ -33,25 +33,35 @@ build: node_modules
 	pnpm -r build
 
 # Vendor the Python runtime deps into stage/bin/lib and emit dist/*.tgz.
+# The package keeps app.conf's 0.0.0 placeholder unless a version is given:
+#   make package VERSION=1.2.3
 .PHONY: package
 package: build
-	./package.sh
+	@VERSION="$(VERSION)" ./package.sh
 
 # ─── Distribution ────────────────────────────────────────────────────────────
-# Bump the version in app.conf and open the GitHub "new release" page with the
-# tag prefilled. Publishing that release triggers .github/workflows/publish.yml,
-# which packages main and ships it to Splunkbase. Override the computed version:
+# Publish a GitHub release for origin/main, tagged with the next patch version.
+# That triggers .github/workflows/publish.yml, which packages the tag with the
+# version stamped in, verifies it and ships it to Splunkbase. Override the
+# computed version:
 #   make release VERSION=2.0.0
 .PHONY: release
 release:
 	@VERSION="$(VERSION)" ./scripts/release.sh
 
+# Upload the latest package to Splunkbase. The publish workflow runs this; by
+# hand it is the fallback for when the workflow can't:
+#   make package VERSION=1.2.3 && SPLUNKBASE_CREDS=user:password make publish
 .PHONY: publish
 publish:
 	@pkg=$$(ls -t $(DIST)/*.tgz 2>/dev/null | head -1); \
-	if [ -z "$$pkg" ]; then echo "No package found in $(DIST)/. Run 'make package' first."; exit 1; fi; \
-	echo "Publishing $$pkg to Splunkbase..."; \
-	curl -u $$SPLUNKBASE_CREDS --request POST \
+	if [ -z "$$pkg" ]; then echo "No package found in $(DIST)/. Run 'make package VERSION=X.Y.Z' first."; exit 1; fi; \
+	version=$$(tar -xzOf "$$pkg" flare_splunk_app/default/app.conf | sed -n 's/^version = //p' | head -1); \
+	if [ -z "$$version" ] || [ "$$version" = "0.0.0" ]; then \
+		echo "$$pkg has no release version. Run 'make package VERSION=X.Y.Z' first."; exit 1; \
+	fi; \
+	echo "Publishing $$pkg (version $$version) to Splunkbase..."; \
+	curl --fail-with-body -u $$SPLUNKBASE_CREDS --request POST \
 		https://splunkbase.splunk.com/api/v1/app/9219/new_release/ \
 		-F "files[]=@$$pkg" \
 		-F "filename=flare_splunk_app.tgz" \

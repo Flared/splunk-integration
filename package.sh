@@ -13,6 +13,26 @@ PACKAGE_DIR=$SCRIPT_DIR/dist
 REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.txt"
 PYTHON="${PYTHON:-python}"
 
+# ─── RELEASE VERSION ─────────────────────────────────────────────────────────
+# app.conf in the repo carries a 0.0.0 placeholder. A release passes VERSION
+# (taken from the release tag) and it is written into the packaged copy only, so
+# releasing needs no version-bump commit. Splunk requires `build` to change on
+# every release to bust its static asset cache, so it is the commit count.
+VERSION="${VERSION:-}"
+if [ -n "$VERSION" ]; then
+    if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "Invalid VERSION '$VERSION'. Expected X.Y.Z (e.g. 2.0.0)."
+        exit 1
+    fi
+    if [ "$(git rev-parse --is-shallow-repository)" != "false" ]; then
+        echo "The build number is the commit count, which needs the full git history."
+        echo "Run 'git fetch --unshallow' (or check out with fetch-depth: 0 in CI)."
+        exit 1
+    fi
+    BUILD=$(git rev-list --count HEAD)
+fi
+# ─────────────────────────────────────────────────────────────────────────────
+
 # Clean previous builds
 rm -rf $PACKAGE_DIR/*
 mkdir -p $PACKAGE_DIR
@@ -69,6 +89,16 @@ fi
 
 cp -R $SRC_DIR/* $FULLAPP_DIR/
 
+if [ -n "$VERSION" ]; then
+    echo "Stamping version $VERSION (build $BUILD)..."
+    PACKAGED_CONF="$FULLAPP_DIR/default/app.conf"
+    # Through a temp file: `sed -i` syntax differs between BSD and GNU.
+    sed -e "s/^version = .*/version = $VERSION/" \
+        -e "s/^build = .*/build = $BUILD/" \
+        "$PACKAGED_CONF" > "$PACKAGED_CONF.tmp"
+    mv "$PACKAGED_CONF.tmp" "$PACKAGED_CONF"
+fi
+
 echo "Cleaning local development artifacts..."
 
 rm -rf $FULLAPP_DIR/local
@@ -87,7 +117,7 @@ find "$FULLAPP_DIR" -name '*.pyc' -delete 2>/dev/null || true
 
 # Creating the tarball (.tgz)
 cd $PACKAGE_DIR
-FILENAME="$APP_FOLDER-${COMMIT_ID}.tgz"
+FILENAME="$APP_FOLDER-${VERSION:+$VERSION-}${COMMIT_ID}.tgz"
 # COPYFILE_DISABLE/--no-xattrs: keep macOS bsdtar from emitting AppleDouble
 # ._* entries (from xattrs like com.apple.provenance), which fail AppInspect
 COPYFILE_DISABLE=1 tar --no-xattrs -czf $FILENAME $APP_FOLDER
