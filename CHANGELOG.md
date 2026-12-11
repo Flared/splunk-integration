@@ -5,6 +5,10 @@
 - Added a tenant-specific Flare link on each event. The link is the original Flare URL with `?tenant_id=<id>` added, so it opens in the correct tenant.
 - **Raw event / raw log:** still shows the original Flare URL from Flare (no change).
 - **Dashboard and Search views:** show the reconstructed URL in the **Flare URL (Tenant)** column, and in the **flare_url** field when you expand an event in Search.
+- Event search uses `matched_at` greater-than (`gt`) so the last ingested event is not fetched again.
+- Search filters (Severity, Event Type, Tenant) follow the selected Time Range and show all matching values.
+- Disabled truncation for large Flare events so fields like `tenant_id` / `tenant_name` are kept in raw JSON.
+- Declared Python compatibility as `3.9,3.13` for Splunk scripted inputs and REST handlers.
 
 ## 1.0.1 – 2026‑08‑21
 
